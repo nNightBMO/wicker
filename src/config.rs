@@ -40,16 +40,6 @@ pub enum ScaleMode {
     Center,
 }
 
-impl ScaleMode {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            ScaleMode::Fill => "fill",
-            ScaleMode::Fit => "fit",
-            ScaleMode::Center => "center",
-        }
-    }
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {

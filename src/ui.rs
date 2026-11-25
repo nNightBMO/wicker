@@ -10,14 +10,14 @@ use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea,
     EventControllerKey, EventControllerScroll, EventControllerScrollFlags, GestureClick,
-    Label, MenuButton, Orientation, Popover, ScrolledWindow, ToggleButton,
+    Label, MenuButton, Orientation, Popover, ToggleButton,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use log::{info, warn};
+use std::sync::Arc;
+use log::info;
 
 const THUMB_CENTER_W: i32 = 224;
 const THUMB_CENTER_H: i32 = 126;
@@ -510,7 +510,7 @@ fn handle_cancel(state: &Rc<RefCell<AppState>>, window: &ApplicationWindow) {
 fn build_header(
     state: &Rc<RefCell<AppState>>,
     window: &ApplicationWindow,
-    app: &Application,
+    _app: &Application,
 ) -> GtkBox {
     let header = GtkBox::new(Orientation::Horizontal, 10);
     header.add_css_class("header");
@@ -958,7 +958,7 @@ fn set_drawing_area_pixbuf(
                 Arc::clone(&st.thumb_cache)
             };
 
-            load_thumbnail_async(path.clone(), cache, move |loaded_path, result| {
+            load_thumbnail_async(path.clone(), cache, move |_loaded_path, result| {
                 match result {
                     ThumbResult::Loaded(pb) => draw_pixbuf_on_area(&area_clone, pb),
                     ThumbResult::Failed => draw_placeholder(&area_clone, w, h),

@@ -144,8 +144,7 @@ pub fn apply_mpvpaper(
     audio: bool,
     state: &SharedState,
 ) {
-    kill_awww();
-    kill_mpvpaper(state);
+    kill_current_manager(state);
 
     let path_str = match path.to_str() {
         Some(s) => s,
