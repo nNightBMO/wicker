@@ -1,84 +1,72 @@
+//! Persistent configuration.
+//!
+//! We intentionally persist *only* the wallpaper directory. The active daemon
+//! is NEVER stored — it is always detected live from the running system so the
+//! app can never contradict what is already displayed (see `daemon::detect`).
+
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
-    pub wallpaper_dir: Option<PathBuf>,
-    pub active_manager: Manager,
-    pub last_wallpaper: Option<PathBuf>,
-    pub selected_monitors: Vec<String>,
-    pub scale_mode: ScaleMode,
-    pub audio_enabled: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum Manager {
-    Awww,
-    Mpvpaper,
-}
-
-impl Manager {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Manager::Awww => "awww",
-            Manager::Mpvpaper => "mpvpaper",
-        }
-    }
-
-    pub fn supported_extensions(&self) -> &'static [&'static str] {
-        match self {
-            Manager::Awww => &["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"],
-            Manager::Mpvpaper => &["mp4", "mkv", "avi", "webm", "mov"],
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum ScaleMode {
-    Fill,
-    Fit,
-    Center,
+    /// Directory wallpapers are picked from.
+    pub wallpaper_dir: PathBuf,
+    /// Pin the window to the bottom-center of the screen via wlr-layer-shell.
+    #[serde(default = "default_true")]
+    pub pin_bottom_center: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            wallpaper_dir: None,
-            active_manager: Manager::Awww,
-            last_wallpaper: None,
-            selected_monitors: Vec::new(),
-            scale_mode: ScaleMode::Fill,
-            audio_enabled: false,
+            wallpaper_dir: default_wallpaper_dir(),
+            pin_bottom_center: true,
         }
     }
 }
 
-fn config_path() -> PathBuf {
-    let mut path = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("~/.config"));
-    path.push("wicker");
-    path.push("config.json");
-    path
+fn default_true() -> bool {
+    true
 }
 
-pub fn load_config() -> Config {
-    let path = config_path();
-    if path.exists() {
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<Config>(&data) {
-                return cfg;
-            }
+fn default_wallpaper_dir() -> PathBuf {
+    // Prefer the XDG pictures dir, fall back to ~/Pictures, then $HOME.
+    dirs::picture_dir()
+        .map(|p| p.join("Wallpapers"))
+        .filter(|p| p.exists())
+        .or_else(dirs::picture_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn config_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("wicker").join("config.toml"))
+}
+
+impl Config {
+    pub fn load() -> Self {
+        let Some(path) = config_path() else {
+            return Self::default();
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).unwrap_or_default(),
+            Err(_) => Self::default(),
         }
     }
-    Config::default()
-}
 
-pub fn save_config(cfg: &Config) {
-    let path = config_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    pub fn save(&self) {
+        let Some(path) = config_path() else { return };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(text) = toml::to_string_pretty(self) {
+            let _ = std::fs::write(&path, text);
+        }
     }
-    if let Ok(data) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(&path, data);
+
+    pub fn set_dir(&mut self, dir: &Path) {
+        self.wallpaper_dir = dir.to_path_buf();
+        self.save();
     }
 }
