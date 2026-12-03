@@ -12,7 +12,7 @@ use std::process::Command;
 
 use anyhow::Context;
 
-use super::{process_running, Fit, Kind, Target, WallpaperDaemon};
+use super::{process_running, Fit, Kind, Target, Transition, WallpaperDaemon};
 
 const BIN: &str = "mpvpaper";
 const EXTS: &[&str] = &["gif", "mp4", "mkv", "webm", "mov", "avi", "m4v"];
@@ -118,7 +118,15 @@ impl WallpaperDaemon for Mpvpaper {
         Self::kill_all();
     }
 
-    fn set(&self, target: &Target, path: &Path, fit: Fit, _animate: bool) -> anyhow::Result<()> {
+    /// Live wallpapers are re-spawned, which is an instant cut — mpvpaper has
+    /// no transition animation, so `transition` is intentionally ignored.
+    fn set(
+        &self,
+        target: &Target,
+        path: &Path,
+        fit: Fit,
+        _transition: Transition,
+    ) -> anyhow::Result<()> {
         let opts = mpv_opts(fit);
         match target {
             Target::Output(o) => {

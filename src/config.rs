@@ -15,6 +15,12 @@ pub struct Config {
     /// Pin the window to the bottom-center of the screen via wlr-layer-shell.
     #[serde(default = "default_true")]
     pub pin_bottom_center: bool,
+    /// Animate wallpaper transitions (awww picks a random animation).
+    ///
+    /// Off by default = instant transitions, which is how the app has always
+    /// behaved. The Random button animates regardless of this flag.
+    #[serde(default)]
+    pub animations: bool,
 }
 
 impl Default for Config {
@@ -22,6 +28,7 @@ impl Default for Config {
         Self {
             wallpaper_dir: default_wallpaper_dir(),
             pin_bottom_center: true,
+            animations: false,
         }
     }
 }
@@ -68,5 +75,30 @@ impl Config {
     pub fn set_dir(&mut self, dir: &Path) {
         self.wallpaper_dir = dir.to_path_buf();
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_without_animations_still_parses() {
+        // Config files written before the toggle existed must keep loading,
+        // defaulting animations to off (the app's historic behaviour).
+        let text = "wallpaper_dir = \"/home/u/Pictures/Wallpapers\"\npin_bottom_center = true";
+        let cfg: Config = toml::from_str(text).expect("old config must parse");
+        assert!(!cfg.animations);
+        assert!(cfg.pin_bottom_center);
+    }
+
+    #[test]
+    fn animations_round_trips() {
+        let text = "wallpaper_dir = \"/x\"\nanimations = true";
+        let mut cfg: Config = toml::from_str(text).unwrap();
+        assert!(cfg.animations);
+        cfg.animations = false;
+        let out = toml::to_string(&cfg).unwrap();
+        assert!(out.contains("animations = false"));
     }
 }

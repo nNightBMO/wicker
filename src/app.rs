@@ -19,7 +19,7 @@ use gtk::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::config::Config;
-use crate::daemon::{self, Applier, Fit, Kind, Target, WallpaperDaemon};
+use crate::daemon::{self, Applier, Fit, Kind, Target, Transition, WallpaperDaemon};
 use crate::thumbs;
 
 // Three 16:9 tiles across an 850px window, with breathing room below the strip.
@@ -28,6 +28,13 @@ const TILE_H: i32 = 128;
 const WIN_W: i32 = 850;
 const WIN_H: i32 = 200;
 const DOUBLE_ENTER: Duration = Duration::from_millis(350);
+
+/// Length of an ordinary (navigated) transition while animations are on.
+/// Kept short so scrolling through the strip stays snappy.
+const TRANSITION_NAV: f64 = 0.5;
+/// Length of the showy transitions: the Random button, the roulette landing
+/// and the daemon switch — these animate regardless of the toggle.
+const TRANSITION_SHOWY: f64 = 1.5;
 
 struct State {
     config: Config,
@@ -177,6 +184,7 @@ pub fn build_ui(gapp: &Application) {
 
     let random_btn = Button::with_label("Random");
     let fit_btn = Button::with_label(Fit::Crop.label());
+    let anim_btn = Button::with_label(anim_label(config.animations));
     let browse_btn = Button::with_label("Browse");
     let monitor_btn = Button::with_label("All");
     let daemon_btn = Button::with_label(daemon.label());
@@ -189,8 +197,9 @@ pub fn build_ui(gapp: &Application) {
     let spacer = GtkBox::new(Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     header.append(&spacer);
-    // Right group, left-to-right: Fit, Browse, Monitor, Daemon (daemon at far right).
+    // Right group, left-to-right: Fit, Anim, Browse, Monitor, Daemon.
     header.append(&fit_btn);
+    header.append(&anim_btn);
     header.append(&browse_btn);
     header.append(&monitor_btn);
     header.append(&daemon_btn);
@@ -283,6 +292,11 @@ pub fn build_ui(gapp: &Application) {
     app.ui.fit_btn.connect_clicked({
         let app = app.clone();
         move |_| app.cycle_fit()
+    });
+    anim_btn.connect_clicked({
+        let app = app.clone();
+        let btn = anim_btn.clone();
+        move |_| btn.set_label(anim_label(app.toggle_animations()))
     });
     browse_btn.connect_clicked({
         let app = app.clone();
@@ -458,7 +472,7 @@ impl App {
     }
 
     /// Queue the selected wallpaper for the current target (non-blocking).
-    fn apply(&self, animate: bool) {
+    fn apply(&self, transition: Transition) {
         let st = self.state.borrow();
         if st.files.is_empty() {
             return;
@@ -466,7 +480,27 @@ impl App {
         let kind = st.daemon.kind();
         let target = self.target(&st);
         let file = st.files[st.selected].clone();
-        self.applier.submit(kind, target, file, st.fit, animate);
+        self.applier.submit(kind, target, file, st.fit, transition);
+    }
+
+    /// How an ordinary wallpaper change is presented: a random awww animation
+    /// while the toggle is on, an instant switch otherwise.
+    fn nav_transition(&self) -> Transition {
+        if self.state.borrow().config.animations {
+            Transition::Random {
+                duration: TRANSITION_NAV,
+            }
+        } else {
+            Transition::Instant
+        }
+    }
+
+    /// The showy transition used by Random / roulette / daemon switch: always
+    /// animated, never affected by the animations toggle.
+    fn showy_transition() -> Transition {
+        Transition::Random {
+            duration: TRANSITION_SHOWY,
+        }
     }
 
     /// Move the selection by `delta` (cyclically). Image wallpapers preview
@@ -477,13 +511,13 @@ impl App {
         }
         self.refresh();
         if self.state.borrow().daemon.kind() == Kind::Awww {
-            self.apply(false);
+            self.apply(self.nav_transition());
         }
     }
 
     /// Explicitly preview the centered wallpaper (Enter / center double-click).
     fn preview(&self) {
-        self.apply(false);
+        self.apply(self.nav_transition());
     }
 
     /// Enter previews; a quick second Enter closes (keeping the wallpaper).
@@ -531,7 +565,7 @@ impl App {
             st.selected = rand_index(st.files.len());
         }
         self.refresh();
-        self.apply(true);
+        self.apply(Self::showy_transition());
     }
 
     /// Random button click: a lone click picks a random wallpaper, a quick
@@ -580,7 +614,7 @@ impl App {
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         if elapsed >= DUR_MS {
             self.spinning.set(false);
-            self.apply(true); // land: set the wallpaper with a nice transition
+            self.apply(Self::showy_transition()); // land: set the wallpaper with a nice transition
             return;
         }
         // Step delay grows quadratically with progress: fast start, slow finish.
@@ -609,7 +643,16 @@ impl App {
         };
         self.ui.fit_btn.set_label(fit.label());
         // Re-apply so the new fit takes effect immediately.
-        self.apply(false);
+        self.apply(self.nav_transition());
+    }
+
+    /// Flip the animations toggle (persisted), returning its new state so the
+    /// caller can update the button label — the same pattern as `cycle_fit`.
+    fn toggle_animations(&self) -> bool {
+        let mut st = self.state.borrow_mut();
+        st.config.animations = !st.config.animations;
+        st.config.save();
+        st.config.animations
     }
 
     fn toggle_daemon(self: &Rc<Self>) {
@@ -627,7 +670,7 @@ impl App {
         }
         self.refresh();
         // Start showing something with the freshly-started daemon.
-        self.apply(true);
+        self.apply(Self::showy_transition());
     }
 
     fn browse(self: &Rc<Self>) {
@@ -664,6 +707,12 @@ impl App {
         self.tex_cache.borrow_mut().clear();
         self.refresh();
     }
+}
+
+/// Label for the animations toggle. Like the other buttons (Fit, Monitor,
+/// Daemon) it shows the state it would apply.
+fn anim_label(on: bool) -> &'static str {
+    if on { "Anim: On" } else { "Anim: Off" }
 }
 
 /// List displayable files in `dir` for the given backend, sorted by name.

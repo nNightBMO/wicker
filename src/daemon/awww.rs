@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context};
 
-use super::{process_running, Fit, Kind, Target, WallpaperDaemon};
+use super::{process_running, Fit, Kind, Target, Transition, WallpaperDaemon};
 
 const DAEMON: &str = "awww-daemon";
 const CLIENT: &str = "awww";
@@ -128,7 +128,13 @@ impl WallpaperDaemon for Awww {
         let _ = Command::new(CLIENT).arg("kill").status();
     }
 
-    fn set(&self, target: &Target, path: &Path, fit: Fit, animate: bool) -> anyhow::Result<()> {
+    fn set(
+        &self,
+        target: &Target,
+        path: &Path,
+        fit: Fit,
+        transition: Transition,
+    ) -> anyhow::Result<()> {
         // The daemon is guaranteed running by the caller (startup / toggle); we
         // deliberately don't re-query here to keep the hot preview path fast.
         let resize = match fit {
@@ -139,15 +145,19 @@ impl WallpaperDaemon for Awww {
 
         let mut cmd = Command::new(CLIENT);
         cmd.arg("img");
-        if animate {
-            // Random button: a random transition, 1.5s, with an ease-out bezier
-            // (fast then slow) for a snappy-yet-smooth feel.
-            cmd.args(["--transition-type", "random"]);
-            cmd.args(["--transition-duration", "1.5"]);
-            cmd.args(["--transition-bezier", "0.16,1.0,0.3,1.0"]);
-        } else {
-            // Instant switch while scrolling for speed.
-            cmd.args(["--transition-type", "none"]);
+        match transition {
+            // Instant switch: keeps scrolling fast while animations are off.
+            Transition::Instant => {
+                cmd.args(["--transition-type", "none"]);
+            }
+            // `random` makes awww pick one of its own transition types; the
+            // ease-out bezier (fast then slow) keeps it snappy-yet-smooth.
+            Transition::Random { duration } => {
+                let dur = duration.to_string();
+                cmd.args(["--transition-type", "random"]);
+                cmd.args(["--transition-duration", dur.as_str()]);
+                cmd.args(["--transition-bezier", "0.16,1.0,0.3,1.0"]);
+            }
         }
         cmd.args(["--resize", resize]);
         if let Target::Output(o) = target {

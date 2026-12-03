@@ -81,6 +81,16 @@ impl Kind {
     }
 }
 
+/// How a wallpaper change should be presented.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Transition {
+    /// Switch instantly, with no animation at all.
+    Instant,
+    /// Let awww choose one of its own animations (`--transition-type random`);
+    /// `duration` is the animation length in seconds.
+    Random { duration: f64 },
+}
+
 pub trait WallpaperDaemon {
     fn kind(&self) -> Kind;
 
@@ -98,10 +108,17 @@ pub trait WallpaperDaemon {
     /// Kill the backend's process(es).
     fn stop(&self);
 
-    /// Display `path` on `target` using `fit`. When `animate` is false the
-    /// change is instant (used for scroll preview); when true a nice transition
-    /// is used (used for the Random button).
-    fn set(&self, target: &Target, path: &Path, fit: Fit, animate: bool) -> anyhow::Result<()>;
+    /// Display `path` on `target` using `fit`, presenting the change with
+    /// `transition` (instant for scroll preview when animations are off, a
+    /// random awww animation when they are on — and always animated for the
+    /// Random button).
+    fn set(
+        &self,
+        target: &Target,
+        path: &Path,
+        fit: Fit,
+        transition: Transition,
+    ) -> anyhow::Result<()>;
 
     /// The wallpaper currently shown on `output`, if the backend can report it.
     fn current(&self, output: &str) -> Option<PathBuf>;
@@ -157,7 +174,7 @@ struct Req {
     target: Target,
     path: PathBuf,
     fit: Fit,
-    animate: bool,
+    transition: Transition,
 }
 
 struct Shared {
@@ -192,12 +209,12 @@ impl Applier {
             };
             let daemon = make(req.kind);
             if daemon
-                .set(&req.target, &req.path, req.fit, req.animate)
+                .set(&req.target, &req.path, req.fit, req.transition)
                 .is_err()
             {
                 // Self-heal: the daemon may have died. Restart it and retry once.
                 let _ = daemon.ensure_running();
-                if let Err(e) = daemon.set(&req.target, &req.path, req.fit, req.animate) {
+                if let Err(e) = daemon.set(&req.target, &req.path, req.fit, req.transition) {
                     eprintln!("wicker: failed to set wallpaper: {e:#}");
                 }
             }
@@ -205,13 +222,13 @@ impl Applier {
         Applier { shared }
     }
 
-    pub fn submit(&self, kind: Kind, target: Target, path: PathBuf, fit: Fit, animate: bool) {
+    pub fn submit(&self, kind: Kind, target: Target, path: PathBuf, fit: Fit, transition: Transition) {
         *self.shared.latest.lock().unwrap() = Some(Req {
             kind,
             target,
             path,
             fit,
-            animate,
+            transition,
         });
         self.shared.cv.notify_one();
     }
