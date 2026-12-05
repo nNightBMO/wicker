@@ -145,6 +145,7 @@ bind = $mainMod, W, exec, wicker
 wallpaper_dir = "/home/you/Pictures/Wallpapers"  # откуда брать обои
 pin_bottom_center = true   # держать панель внизу по центру (layer-shell)
 animations = false         # случайная анимация awww при смене обоев
+fit = "Crop"               # вписывание картинки: Crop / Fit / Stretch
 ```
 
 Активный демон в конфиг **не** пишется — он всегда определяется по живой

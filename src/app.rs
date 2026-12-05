@@ -183,7 +183,7 @@ pub fn build_ui(gapp: &Application) {
     path_label.add_css_class("path");
 
     let random_btn = Button::with_label("Random");
-    let fit_btn = Button::with_label(Fit::Crop.label());
+    let fit_btn = Button::with_label(config.fit.label());
     let anim_btn = Button::with_label(anim_label(config.animations));
     let browse_btn = Button::with_label("Browse");
     let monitor_btn = Button::with_label("All");
@@ -236,13 +236,14 @@ pub fn build_ui(gapp: &Application) {
 
     let app = Rc::new(App {
         state: RefCell::new(State {
+            // Read from the config before it is moved in below.
+            fit: config.fit,
             config,
             files,
             selected,
             daemon,
             monitors,
             target_idx: 0,
-            fit: Fit::Crop,
         }),
         ui: Ui {
             window: window.clone(),
@@ -639,6 +640,9 @@ impl App {
         let fit = {
             let mut st = self.state.borrow_mut();
             st.fit = st.fit.next();
+            // Persist, so the chosen mode is still there on the next launch.
+            st.config.fit = st.fit;
+            st.config.save();
             st.fit
         };
         self.ui.fit_btn.set_label(fit.label());

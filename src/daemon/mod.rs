@@ -15,6 +15,8 @@ pub mod mpvpaper;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
+use serde::{Deserialize, Serialize};
+
 pub use awww::Awww;
 pub use mpvpaper::Mpvpaper;
 
@@ -29,9 +31,10 @@ pub enum Target {
 
 /// How an image is fitted onto the screen. Handy for wallpapers that aren't
 /// 16:9 or are larger than the display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Fit {
     /// Fill the whole screen at 16:9, cropping overflow (default).
+    #[default]
     Crop,
     /// Show the whole image, letterboxing to preserve aspect ratio.
     Fit,
