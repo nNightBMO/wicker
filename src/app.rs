@@ -379,7 +379,7 @@ impl App {
 
         self.ui
             .path_label
-            .set_text(&st.config.wallpaper_dir.display().to_string());
+            .set_text(&display_dir(&st.config.wallpaper_dir));
         self.ui.daemon_btn.set_label(st.daemon.label());
         self.ui.fit_btn.set_label(st.fit.label());
         let mon = if st.target_idx == 0 {
@@ -715,6 +715,20 @@ fn anim_label(on: bool) -> &'static str {
     if on { "Anim: On" } else { "Anim: Off" }
 }
 
+/// Render a path for the UI with the home directory shortened to `~`, the way
+/// file managers do. Besides looking tidier, this keeps the user name out of
+/// screenshots and shared screen recordings.
+fn display_dir(path: &Path) -> String {
+    let Some(home) = dirs::home_dir() else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 /// List displayable files in `dir` for the given backend, sorted by name.
 fn scan(dir: &Path, daemon: &dyn WallpaperDaemon) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -746,6 +760,24 @@ fn initial_selection(files: &[PathBuf], daemon: &dyn WallpaperDaemon, monitors: 
 
 fn path_eq(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_dir_hides_the_user_name() {
+        let Some(home) = dirs::home_dir() else { return };
+        // Home itself and anything under it renders as `~`…
+        assert_eq!(display_dir(&home), "~");
+        assert_eq!(
+            display_dir(&home.join("Pictures").join("Wallpapers")),
+            "~/Pictures/Wallpapers"
+        );
+        // …while unrelated absolute paths stay untouched.
+        assert_eq!(display_dir(Path::new("/var/data")), "/var/data");
+    }
 }
 
 /// Tiny, dependency-free RNG for random wallpaper choice.
