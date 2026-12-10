@@ -19,7 +19,7 @@ use gtk::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::config::Config;
-use crate::daemon::{self, Applier, Fit, Kind, Target, Transition, WallpaperDaemon};
+use crate::daemon::{self, Applier, Category, Fit, Kind, Target, Transition, WallpaperDaemon};
 use crate::thumbs;
 
 // Three 16:9 tiles across an 850px window, with breathing room below the strip.
@@ -145,11 +145,17 @@ pub fn build_ui(gapp: &Application) {
     // ---- initial state ------------------------------------------------------
     let config = Config::load();
     let pinned = config.pin_bottom_center;
-    // Restore the user's daemon choice; fall back to live detection for
-    // configs written before the field existed.
-    let daemon = match config.daemon {
-        Some(kind) => daemon::make(kind),
-        None => daemon::detect(),
+    // The front engine (xwww) opens by default; the classic pair restores the
+    // user's choice and falls back to live detection for configs written
+    // before the field existed. Missing binaries are not an error here — they
+    // simply fail when first used.
+    let daemon: Box<dyn WallpaperDaemon> = if config.video_mode {
+        Box::new(daemon::Xwww::new(config.category))
+    } else {
+        match config.daemon {
+            Some(kind) => daemon::make(kind),
+            None => daemon::detect(),
+        }
     };
     if let Err(e) = daemon.ensure_running() {
         eprintln!("wicker: {} not ready: {e:#}", daemon.label());
@@ -192,7 +198,11 @@ pub fn build_ui(gapp: &Application) {
     let anim_btn = Button::with_label(anim_label(config.animations));
     let browse_btn = Button::with_label("Browse");
     let monitor_btn = Button::with_label("All");
-    let daemon_btn = Button::with_label(daemon.label());
+    let daemon_btn = Button::with_label(engine_label(
+        config.video_mode,
+        config.category,
+        daemon.label(),
+    ));
 
     let header = GtkBox::new(Orientation::Horizontal, 8);
     header.add_css_class("header");
@@ -291,10 +301,25 @@ pub fn build_ui(gapp: &Application) {
         let app = app.clone();
         move |_| app.cycle_monitor()
     });
-    app.ui.daemon_btn.connect_clicked({
+    // The engine button: a plain click cycles inside the current engine group
+    // (the xwww category up front, the classic pair otherwise), while
+    // Shift+click swaps the groups. Captured on press so the held Shift is
+    // still part of the event's modifier state.
+    let engine_gesture = GestureClick::new();
+    engine_gesture.set_propagation_phase(PropagationPhase::Capture);
+    engine_gesture.connect_released({
         let app = app.clone();
-        move |_| app.toggle_daemon()
+        move |gesture, n_press, _, _| {
+            if n_press != 1 {
+                return;
+            }
+            let shift = gesture
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK);
+            app.on_engine_click(shift);
+        }
     });
+    app.ui.daemon_btn.add_controller(engine_gesture);
     app.ui.fit_btn.connect_clicked({
         let app = app.clone();
         move |_| app.cycle_fit()
@@ -386,7 +411,11 @@ impl App {
         self.ui
             .path_label
             .set_text(&display_dir(&st.config.wallpaper_dir));
-        self.ui.daemon_btn.set_label(st.daemon.label());
+        self.ui.daemon_btn.set_label(engine_label(
+            st.config.video_mode,
+            st.config.category,
+            st.daemon.label(),
+        ));
         self.ui.fit_btn.set_label(st.fit.label());
         let mon = if st.target_idx == 0 {
             "All".to_string()
@@ -519,7 +548,10 @@ impl App {
         }
         self.refresh();
         let st = self.state.borrow();
-        let previews = st.daemon.kind() == Kind::Awww || st.config.animations;
+        // Both awww-family engines preview live; mpvpaper waits for Enter —
+        // unless animations are on, which opts it into live preview too.
+        let previews = matches!(st.daemon.kind(), Kind::Awww | Kind::Xwww)
+            || st.config.animations;
         drop(st);
         if previews {
             self.apply(self.nav_transition());
@@ -690,6 +722,63 @@ impl App {
         self.apply(Self::showy_transition());
     }
 
+    /// The engine button: a plain click cycles within the current engine
+    /// group — the xwww category up front, the classic pair otherwise —
+    /// while Shift+click swaps the groups.
+    fn on_engine_click(self: &Rc<Self>, shift: bool) {
+        if shift {
+            self.toggle_engine();
+        } else if self.state.borrow().config.video_mode {
+            self.cycle_category();
+        } else {
+            self.toggle_daemon();
+        }
+    }
+
+    /// Cycle xwww's file category (pic → vid → all) exactly like the classic
+    /// pair cycles its backends. The daemon keeps running — only the list
+    /// changes, so no stop/start is involved.
+    fn cycle_category(self: &Rc<Self>) {
+        {
+            let mut st = self.state.borrow_mut();
+            st.config.category = st.config.category.next();
+            st.config.save();
+            st.daemon = Box::new(daemon::Xwww::new(st.config.category));
+            st.files = scan(&st.config.wallpaper_dir, st.daemon.as_ref());
+            st.selected = initial_selection(&st.files, st.daemon.as_ref(), &st.monitors);
+        }
+        self.refresh();
+        self.apply(Self::showy_transition());
+    }
+
+    /// Swap between the two engine groups: the front xwww (pic/vid/all) and
+    /// the classic awww ⇄ mpvpaper pair. The running daemon is stopped first,
+    /// exactly like the classic toggle does — a missing backend binary is not
+    /// special-cased, it simply fails when used.
+    fn toggle_engine(self: &Rc<Self>) {
+        {
+            let mut st = self.state.borrow_mut();
+            st.config.video_mode = !st.config.video_mode;
+            st.daemon.stop();
+            st.daemon = if st.config.video_mode {
+                Box::new(daemon::Xwww::new(st.config.category))
+            } else {
+                match st.config.daemon {
+                    Some(kind) => daemon::make(kind),
+                    None => daemon::detect(),
+                }
+            };
+            if let Err(e) = st.daemon.ensure_running() {
+                eprintln!("wicker: failed to start {}: {e:#}", st.daemon.label());
+            }
+            st.config.save();
+            st.files = scan(&st.config.wallpaper_dir, st.daemon.as_ref());
+            st.selected = initial_selection(&st.files, st.daemon.as_ref(), &st.monitors);
+        }
+        self.refresh();
+        self.apply(Self::showy_transition());
+    }
+
     fn browse(self: &Rc<Self>) {
         // A layer-shell surface with an exclusive keyboard grab starves the file
         // chooser of focus, so release the grab while the dialog is open.
@@ -730,6 +819,16 @@ impl App {
 /// Daemon) it shows the state it would apply.
 fn anim_label(on: bool) -> &'static str {
     if on { "Anim: On" } else { "Anim: Off" }
+}
+
+/// What the engine button shows: the xwww category in the front mode, the
+/// classic backend name otherwise.
+fn engine_label(video_mode: bool, category: Category, daemon: &'static str) -> &'static str {
+    if video_mode {
+        category.label()
+    } else {
+        daemon
+    }
 }
 
 /// Render a path for the UI with the home directory shortened to `~`, the way

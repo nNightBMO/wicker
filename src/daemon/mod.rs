@@ -1,16 +1,22 @@
 //! Wallpaper daemon abstraction.
 //!
-//! Two backends are supported:
-//!   * [`awww`]     — static images (png/jpg/jpeg/webp/bmp). Lightweight, the
-//!                    system default. Uses awww's own transitions.
-//!   * [`mpvpaper`] — live wallpapers: gif + video. One mpv process per output.
+//! Three backends, in two groups:
+//!   * [`xwww`]      — the front engine: an awww fork that displays pictures,
+//!                     gifs *and* videos with one daemon. Its file list is
+//!                     narrowed to a [`Category`] (pic / vid / all).
+//!   * [`awww`]      — classic pair member: static images, own transitions.
+//!   * [`mpvpaper`]  — classic pair member: live gif + video, one mpv process
+//!                     per output.
 //!
-//! The active daemon is restored from config when the user has chosen one,
-//! and otherwise determined from the live system state ([`detect`]) — so a
-//! fresh config never contradicts whatever is already displayed.
+//! The engine group and, inside the classic pair, the active daemon are
+//! restored from config when the user has chosen them, and otherwise
+//! determined from the live system state ([`detect`]) — so a fresh config
+//! never contradicts whatever is already displayed. No backend binary is
+//! required: a missing one simply fails when used.
 
 pub mod awww;
 pub mod mpvpaper;
+pub mod xwww;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -19,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 pub use awww::Awww;
 pub use mpvpaper::Mpvpaper;
+pub use xwww::Xwww;
 
 /// Which outputs a wallpaper applies to.
 #[derive(Debug, Clone)]
@@ -65,6 +72,8 @@ impl Fit {
 pub enum Kind {
     Awww,
     Mpvpaper,
+    /// The front engine (pictures, gifs and videos through one daemon).
+    Xwww,
 }
 
 impl Kind {
@@ -72,14 +81,49 @@ impl Kind {
         match self {
             Kind::Awww => "awww",
             Kind::Mpvpaper => "mpvpaper",
+            Kind::Xwww => "xwww",
         }
     }
 
-    /// The other backend — used by the toggle button.
+    /// The other backend — used by the toggle button of the classic pair.
+    /// `Xwww` lives in its own engine group and never toggles here.
     pub fn toggled(self) -> Kind {
         match self {
             Kind::Awww => Kind::Mpvpaper,
             Kind::Mpvpaper => Kind::Awww,
+            Kind::Xwww => Kind::Xwww,
+        }
+    }
+}
+
+/// Which files the front engine (xwww) lists: the three states its button
+/// cycles through, mirroring how the classic pair toggles its backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Category {
+    /// Still images — gifs too, xwww animates them natively.
+    Pic,
+    /// Videos (mp4, mkv, webm, …), decoded through FFmpeg.
+    Vid,
+    /// Everything xwww can display.
+    #[default]
+    All,
+}
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Pic => "pic",
+            Category::Vid => "vid",
+            Category::All => "all",
+        }
+    }
+
+    /// The next category in the button's cycle: pic → vid → all → pic.
+    pub fn next(self) -> Category {
+        match self {
+            Category::Pic => Category::Vid,
+            Category::Vid => Category::All,
+            Category::All => Category::Pic,
         }
     }
 }
@@ -155,11 +199,13 @@ pub fn detect() -> Box<dyn WallpaperDaemon> {
     Box::new(awww)
 }
 
-/// Construct a backend by kind.
+/// Construct a backend by kind. The category only narrows xwww's *list*, not
+/// what it can apply, so the applier (which never lists) uses `All`.
 pub fn make(kind: Kind) -> Box<dyn WallpaperDaemon> {
     match kind {
         Kind::Awww => Box::new(Awww::new()),
         Kind::Mpvpaper => Box::new(Mpvpaper::new()),
+        Kind::Xwww => Box::new(Xwww::new(Category::All)),
     }
 }
 
