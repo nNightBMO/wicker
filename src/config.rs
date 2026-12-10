@@ -1,14 +1,15 @@
 //! Persistent configuration.
 //!
-//! We intentionally persist *only* the wallpaper directory. The active daemon
-//! is NEVER stored — it is always detected live from the running system so the
-//! app can never contradict what is already displayed (see `daemon::detect`).
+//! We persist the wallpaper directory, the animations/fit toggles and the
+//! chosen daemon. The daemon is stored only once the user has explicitly
+//! picked one (`None` = detect live from the running system, so a fresh
+//! config can never contradict what is already displayed).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::Fit;
+use crate::daemon::{Fit, Kind};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -28,6 +29,13 @@ pub struct Config {
     /// Persisted so a chosen mode survives restarts; defaults to Crop.
     #[serde(default)]
     pub fit: Fit,
+    /// The wallpaper daemon the user chose (awww / mpvpaper).
+    ///
+    /// `None` means "no explicit choice yet" — the daemon is then detected
+    /// live from the running system. Persisted so the toggle survives
+    /// restarts.
+    #[serde(default)]
+    pub daemon: Option<Kind>,
 }
 
 impl Default for Config {
@@ -37,6 +45,7 @@ impl Default for Config {
             pin_bottom_center: true,
             animations: false,
             fit: Fit::default(),
+            daemon: None,
         }
     }
 }
@@ -98,6 +107,8 @@ mod tests {
         let cfg: Config = toml::from_str(text).expect("old config must parse");
         assert!(!cfg.animations);
         assert!(cfg.pin_bottom_center);
+        // …and with no explicit daemon choice, detection stays live.
+        assert!(cfg.daemon.is_none());
     }
 
     #[test]
@@ -125,5 +136,33 @@ mod tests {
         assert!(out.contains("fit = \"Stretch\""));
         let reloaded: Config = toml::from_str(&out).unwrap();
         assert_eq!(reloaded.fit, Fit::Stretch);
+    }
+
+    #[test]
+    fn daemon_choice_survives_restarts() {
+        // A config written before the field existed still loads…
+        let old: Config = toml::from_str("wallpaper_dir = \"/x\"").unwrap();
+        assert!(old.daemon.is_none());
+
+        // …the toggle is stored by variant name…
+        let cfg: Config =
+            toml::from_str("wallpaper_dir = \"/x\"\ndaemon = \"Mpvpaper\"").unwrap();
+        assert_eq!(cfg.daemon, Some(Kind::Mpvpaper));
+
+        // …and writes back out, so the next launch picks it up again.
+        let out = toml::to_string(&cfg).unwrap();
+        assert!(out.contains("daemon = \"Mpvpaper\""));
+        let reloaded: Config = toml::from_str(&out).unwrap();
+        assert_eq!(reloaded.daemon, Some(Kind::Mpvpaper));
+
+        // An untouched daemon choice must serialize cleanly too — saving the
+        // config after any other toggle (fit, animations) hits this path.
+        let none = Config {
+            daemon: None,
+            ..Config::default()
+        };
+        let out = toml::to_string(&none).unwrap();
+        let reloaded: Config = toml::from_str(&out).unwrap();
+        assert!(reloaded.daemon.is_none());
     }
 }

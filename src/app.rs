@@ -142,10 +142,15 @@ pub fn load_css() {
 }
 
 pub fn build_ui(gapp: &Application) {
-    // ---- initial state (daemon detected live, not from config) --------------
+    // ---- initial state ------------------------------------------------------
     let config = Config::load();
     let pinned = config.pin_bottom_center;
-    let daemon = daemon::detect();
+    // Restore the user's daemon choice; fall back to live detection for
+    // configs written before the field existed.
+    let daemon = match config.daemon {
+        Some(kind) => daemon::make(kind),
+        None => daemon::detect(),
+    };
     if let Err(e) = daemon.ensure_running() {
         eprintln!("wicker: {} not ready: {e:#}", daemon.label());
     }
@@ -485,15 +490,20 @@ impl App {
     }
 
     /// How an ordinary wallpaper change is presented: a random awww animation
-    /// while the toggle is on, an instant switch otherwise.
+    /// while the toggle is on, an instant switch otherwise. mpvpaper gets the
+    /// same random treatment at twice the length — it has to swap whole mpv
+    /// processes, so its synthesized effect needs more room to read.
     fn nav_transition(&self) -> Transition {
-        if self.state.borrow().config.animations {
-            Transition::Random {
-                duration: TRANSITION_NAV,
-            }
-        } else {
-            Transition::Instant
+        let st = self.state.borrow();
+        if !st.config.animations {
+            return Transition::Instant;
         }
+        let duration = if st.daemon.kind() == Kind::Mpvpaper {
+            TRANSITION_NAV * 2.0
+        } else {
+            TRANSITION_NAV
+        };
+        Transition::Random { duration }
     }
 
     /// The showy transition used by Random / roulette / daemon switch: always
@@ -505,13 +515,18 @@ impl App {
     }
 
     /// Move the selection by `delta` (cyclically). Image wallpapers preview
-    /// live; live (mpv) wallpapers only preview on demand (Enter / double-click).
+    /// live; live (mpv) wallpapers only preview on demand (Enter /
+    /// double-click) — unless animations are on, which opts them into the
+    /// same live preview with a synthesized transition.
     fn navigate(self: &Rc<Self>, delta: isize) {
         if self.spinning.get() || !self.shift_selection(delta) {
             return;
         }
         self.refresh();
-        if self.state.borrow().daemon.kind() == Kind::Awww {
+        let st = self.state.borrow();
+        let previews = st.daemon.kind() == Kind::Awww || st.config.animations;
+        drop(st);
+        if previews {
             self.apply(self.nav_transition());
         }
     }
@@ -669,6 +684,9 @@ impl App {
                 eprintln!("wicker: failed to start {}: {e:#}", new_kind.label());
             }
             st.daemon = nd;
+            // Persist the choice so the next launch opens on this daemon.
+            st.config.daemon = Some(new_kind);
+            st.config.save();
             st.files = scan(&st.config.wallpaper_dir, st.daemon.as_ref());
             st.selected = initial_selection(&st.files, st.daemon.as_ref(), &st.monitors);
         }

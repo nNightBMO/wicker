@@ -5,9 +5,9 @@
 //!                    system default. Uses awww's own transitions.
 //!   * [`mpvpaper`] — live wallpapers: gif + video. One mpv process per output.
 //!
-//! The active daemon is always determined from the live system state
-//! ([`detect`]) — never from persisted config — so the app can't fight whatever
-//! is already displayed.
+//! The active daemon is restored from config when the user has chosen one,
+//! and otherwise determined from the live system state ([`detect`]) — so a
+//! fresh config never contradicts whatever is already displayed.
 
 pub mod awww;
 pub mod mpvpaper;
@@ -61,7 +61,7 @@ impl Fit {
 }
 
 /// Identifies a backend without holding one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Awww,
     Mpvpaper,
@@ -89,8 +89,10 @@ impl Kind {
 pub enum Transition {
     /// Switch instantly, with no animation at all.
     Instant,
-    /// Let awww choose one of its own animations (`--transition-type random`);
-    /// `duration` is the animation length in seconds.
+    /// Animate the change with a randomly chosen effect whose `duration` (in
+    /// seconds) matches awww's `--transition-type random`. mpvpaper has no
+    /// transitions of its own, so it synthesizes an equivalent-length effect
+    /// with mpv filters (see `daemon::mpvpaper`).
     Random { duration: f64 },
 }
 
