@@ -511,13 +511,17 @@ impl App {
 
     /// Move the selection by `delta` (cyclically). Image wallpapers preview
     /// live; live (mpv) wallpapers only preview on demand (Enter /
-    /// double-click).
+    /// double-click) — unless animations are on, which opts them into the
+    /// same live preview (mpvpaper itself always switches instantly).
     fn navigate(self: &Rc<Self>, delta: isize) {
         if self.spinning.get() || !self.shift_selection(delta) {
             return;
         }
         self.refresh();
-        if self.state.borrow().daemon.kind() == Kind::Awww {
+        let st = self.state.borrow();
+        let previews = st.daemon.kind() == Kind::Awww || st.config.animations;
+        drop(st);
+        if previews {
             self.apply(self.nav_transition());
         }
     }
