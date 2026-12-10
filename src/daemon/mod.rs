@@ -91,8 +91,7 @@ pub enum Transition {
     Instant,
     /// Animate the change with a randomly chosen effect whose `duration` (in
     /// seconds) matches awww's `--transition-type random`. mpvpaper has no
-    /// transitions of its own, so it synthesizes an equivalent-length effect
-    /// with mpv filters (see `daemon::mpvpaper`).
+    /// transitions of its own and always switches instantly.
     Random { duration: f64 },
 }
 

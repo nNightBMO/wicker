@@ -490,20 +490,15 @@ impl App {
     }
 
     /// How an ordinary wallpaper change is presented: a random awww animation
-    /// while the toggle is on, an instant switch otherwise. mpvpaper gets the
-    /// same random treatment at twice the length — it has to swap whole mpv
-    /// processes, so its synthesized effect needs more room to read.
+    /// while the toggle is on, an instant switch otherwise.
     fn nav_transition(&self) -> Transition {
-        let st = self.state.borrow();
-        if !st.config.animations {
-            return Transition::Instant;
-        }
-        let duration = if st.daemon.kind() == Kind::Mpvpaper {
-            TRANSITION_NAV * 2.0
+        if self.state.borrow().config.animations {
+            Transition::Random {
+                duration: TRANSITION_NAV,
+            }
         } else {
-            TRANSITION_NAV
-        };
-        Transition::Random { duration }
+            Transition::Instant
+        }
     }
 
     /// The showy transition used by Random / roulette / daemon switch: always
@@ -516,17 +511,13 @@ impl App {
 
     /// Move the selection by `delta` (cyclically). Image wallpapers preview
     /// live; live (mpv) wallpapers only preview on demand (Enter /
-    /// double-click) — unless animations are on, which opts them into the
-    /// same live preview with a synthesized transition.
+    /// double-click).
     fn navigate(self: &Rc<Self>, delta: isize) {
         if self.spinning.get() || !self.shift_selection(delta) {
             return;
         }
         self.refresh();
-        let st = self.state.borrow();
-        let previews = st.daemon.kind() == Kind::Awww || st.config.animations;
-        drop(st);
-        if previews {
+        if self.state.borrow().daemon.kind() == Kind::Awww {
             self.apply(self.nav_transition());
         }
     }
