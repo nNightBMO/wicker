@@ -1,8 +1,7 @@
 //! Persistent configuration.
 //!
-//! We persist the wallpaper directory, the toggles (animations, fit), the
-//! engine mode (front xwww vs the classic pair), the xwww category and the
-//! classic-pair daemon. The daemon is stored only once the user has explicitly
+//! We persist the wallpaper directory, the animations/fit toggles and the
+//! chosen daemon. The daemon is stored only once the user has explicitly
 //! picked one (`None` = detect live from the running system, so a fresh
 //! config can never contradict what is already displayed).
 
@@ -10,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::{Category, Fit, Kind};
+use crate::daemon::{Fit, Kind};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -34,24 +33,9 @@ pub struct Config {
     ///
     /// `None` means "no explicit choice yet" — the daemon is then detected
     /// live from the running system. Persisted so the toggle survives
-    /// restarts. Only used by the classic engine pair; the front engine is
-    /// selected via `video_mode`.
+    /// restarts.
     #[serde(default)]
     pub daemon: Option<Kind>,
-    /// Which engine group the app opens in: `true` (the default) is the
-    /// front engine xwww with its pic/vid/all categories, `false` is the
-    /// classic awww ⇄ mpvpaper pair. Swapped with Shift+click on the
-    /// engine button.
-    #[serde(default = "default_video_mode")]
-    pub video_mode: bool,
-    /// Which files the front engine lists (pic / vid / all).
-    #[serde(default)]
-    pub category: Category,
-}
-
-/// The front engine is the default — the classic pair is one Shift away.
-fn default_video_mode() -> bool {
-    true
 }
 
 impl Default for Config {
@@ -62,8 +46,6 @@ impl Default for Config {
             animations: false,
             fit: Fit::default(),
             daemon: None,
-            video_mode: true,
-            category: Category::default(),
         }
     }
 }
@@ -182,27 +164,5 @@ mod tests {
         let out = toml::to_string(&none).unwrap();
         let reloaded: Config = toml::from_str(&out).unwrap();
         assert!(reloaded.daemon.is_none());
-    }
-
-    #[test]
-    fn engine_mode_defaults_to_xwww_and_survives_restarts() {
-        // Old configs (and fresh ones) open on the front engine…
-        let old: Config = toml::from_str("wallpaper_dir = \"/x\"").unwrap();
-        assert!(old.video_mode);
-        assert_eq!(old.category, Category::All);
-
-        // …the classic pair and the chosen category are persisted…
-        let cfg: Config = toml::from_str(
-            "wallpaper_dir = \"/x\"\nvideo_mode = false\ncategory = \"Vid\"",
-        )
-        .unwrap();
-        assert!(!cfg.video_mode);
-        assert_eq!(cfg.category, Category::Vid);
-
-        // …and written back out for the next launch.
-        let out = toml::to_string(&cfg).unwrap();
-        let reloaded: Config = toml::from_str(&out).unwrap();
-        assert!(!reloaded.video_mode);
-        assert_eq!(reloaded.category, Category::Vid);
     }
 }

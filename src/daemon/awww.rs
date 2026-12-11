@@ -23,105 +23,37 @@ impl Awww {
     pub fn new() -> Self {
         Awww
     }
-}
 
-/// Run the client's `img` subcommand. Shared with the `xwww` backend, whose
-/// CLI is identical — only the binary name differs.
-pub(crate) fn run_img(
-    client: &str,
-    target: &Target,
-    path: &Path,
-    fit: Fit,
-    transition: Transition,
-) -> anyhow::Result<()> {
-    // The daemon is guaranteed running by the caller (startup / toggle); we
-    // deliberately don't re-query here to keep the hot preview path fast.
-    let resize = match fit {
-        Fit::Crop => "crop",
-        Fit::Fit => "fit",
-        Fit::Stretch => "stretch",
-    };
-
-    let mut cmd = Command::new(client);
-    cmd.arg("img");
-    match transition {
-        // Instant switch: keeps scrolling fast while animations are off.
-        Transition::Instant => {
-            cmd.args(["--transition-type", "none"]);
-        }
-        // `random` makes awww pick one of its own transition types; the
-        // ease-out bezier (fast then slow) keeps it snappy-yet-smooth.
-        Transition::Random { duration } => {
-            let dur = duration.to_string();
-            cmd.args(["--transition-type", "random"]);
-            cmd.args(["--transition-duration", dur.as_str()]);
-            cmd.args(["--transition-bezier", "0.16,1.0,0.3,1.0"]);
+    fn query(&self) -> Option<String> {
+        let out = Command::new(CLIENT).arg("query").output().ok()?;
+        if out.status.success() {
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            None
         }
     }
-    cmd.args(["--resize", resize]);
-    if let Target::Output(o) = target {
-        cmd.args(["-o", o]);
-    }
-    cmd.arg(path);
 
-    let status = cmd
-        .status()
-        .with_context(|| format!("failed to run `{client} img`"))?;
-    if !status.success() {
-        bail!("`{client} img` exited with {status}");
-    }
-    Ok(())
-}
-
-/// Spawn the daemon and wait for its socket to become responsive. Shared with
-/// the `xwww` backend.
-pub(crate) fn ensure_up(daemon_bin: &str, client: &str) -> anyhow::Result<()> {
-    if query(client).is_some() {
-        return Ok(());
-    }
-    Command::new(daemon_bin)
-        .spawn()
-        .with_context(|| format!("failed to spawn {daemon_bin}"))?;
-    for _ in 0..25 {
-        if query(client).is_some() {
-            return Ok(());
+    /// `awww query --json` — machine-readable variant, preferred for parsing.
+    fn query_json(&self) -> Option<String> {
+        let out = Command::new(CLIENT)
+            .args(["query", "--json"])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            None
         }
-        sleep(Duration::from_millis(100));
-    }
-    bail!("{daemon_bin} did not become ready in time")
-}
-
-/// `<client> query` — plain-text output, e.g.
-/// `: eDP-1: 1920x1080, scale: 1, currently displaying: image: /path/x.png`.
-pub(crate) fn query(client: &str) -> Option<String> {
-    let out = Command::new(client).arg("query").output().ok()?;
-    if out.status.success() {
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        None
     }
 }
 
-/// `<client> query --json` — machine-readable variant, preferred for parsing.
-pub(crate) fn query_json(client: &str) -> Option<String> {
-    let out = Command::new(client)
-        .args(["query", "--json"])
-        .output()
-        .ok()?;
-    if out.status.success() {
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        None
-    }
-}
-
-/// Parse the plain-text `<client> query` output, e.g.
+/// Parse the plain-text `awww query` output, e.g.
 /// `: eDP-1: 1920x1080, scale: 1, currently displaying: image: /path/x.png`.
 ///
 /// The output name is one of the colon-separated fields *before* the status
 /// section; a leading empty field is the daemon namespace and must not be
 /// mistaken for the output name.
-pub(crate) fn current_from_text(text: &str, output: &str) -> Option<PathBuf> {
+fn current_from_text(text: &str, output: &str) -> Option<PathBuf> {
     for line in text.lines() {
         let head = line.split("currently displaying").next().unwrap_or(line);
         if !head.split(':').any(|f| f.trim() == output) {
@@ -137,7 +69,7 @@ pub(crate) fn current_from_text(text: &str, output: &str) -> Option<PathBuf> {
     None
 }
 
-/// Parse `<client> query --json`, which looks like:
+/// Parse `awww query --json`, which looks like:
 ///
 /// ```json
 /// { "": [ { "name": "eDP-1", "displaying": { "image": "/path/x.png" } } ] }
@@ -145,7 +77,7 @@ pub(crate) fn current_from_text(text: &str, output: &str) -> Option<PathBuf> {
 ///
 /// The outer key is the daemon namespace (empty by default), so we look through
 /// every namespace instead of guessing the text layout.
-pub(crate) fn current_from_json(text: &str, output: &str) -> Option<PathBuf> {
+fn current_from_json(text: &str, output: &str) -> Option<PathBuf> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let namespaces = value.as_object()?;
     for list in namespaces.values() {
@@ -176,7 +108,20 @@ impl WallpaperDaemon for Awww {
     }
 
     fn ensure_running(&self) -> anyhow::Result<()> {
-        ensure_up(DAEMON, CLIENT)
+        if self.query().is_some() {
+            return Ok(());
+        }
+        Command::new(DAEMON)
+            .spawn()
+            .with_context(|| format!("failed to spawn {DAEMON}"))?;
+        // Wait for the daemon socket to become responsive.
+        for _ in 0..25 {
+            if self.query().is_some() {
+                return Ok(());
+            }
+            sleep(Duration::from_millis(100));
+        }
+        bail!("{DAEMON} did not become ready in time")
     }
 
     fn stop(&self) {
@@ -190,20 +135,54 @@ impl WallpaperDaemon for Awww {
         fit: Fit,
         transition: Transition,
     ) -> anyhow::Result<()> {
-        run_img(CLIENT, target, path, fit, transition)
+        // The daemon is guaranteed running by the caller (startup / toggle); we
+        // deliberately don't re-query here to keep the hot preview path fast.
+        let resize = match fit {
+            Fit::Crop => "crop",
+            Fit::Fit => "fit",
+            Fit::Stretch => "stretch",
+        };
+
+        let mut cmd = Command::new(CLIENT);
+        cmd.arg("img");
+        match transition {
+            // Instant switch: keeps scrolling fast while animations are off.
+            Transition::Instant => {
+                cmd.args(["--transition-type", "none"]);
+            }
+            // `random` makes awww pick one of its own transition types; the
+            // ease-out bezier (fast then slow) keeps it snappy-yet-smooth.
+            Transition::Random { duration } => {
+                let dur = duration.to_string();
+                cmd.args(["--transition-type", "random"]);
+                cmd.args(["--transition-duration", dur.as_str()]);
+                cmd.args(["--transition-bezier", "0.16,1.0,0.3,1.0"]);
+            }
+        }
+        cmd.args(["--resize", resize]);
+        if let Target::Output(o) = target {
+            cmd.args(["-o", o]);
+        }
+        cmd.arg(path);
+
+        let status = cmd.status().context("failed to run `awww img`")?;
+        if !status.success() {
+            bail!("`awww img` exited with {status}");
+        }
+        Ok(())
     }
 
     fn current(&self, output: &str) -> Option<PathBuf> {
         // Preferred: JSON, so we don't depend on the text layout (which puts a
         // namespace field in front: `: eDP-1: 1920x1080, ...`).
-        if let Some(text) = query_json(CLIENT) {
+        if let Some(text) = self.query_json() {
             if let Some(path) = current_from_json(&text, output) {
                 return Some(path);
             }
         }
         // Fallback: plain text, e.g.
         //   : eDP-1: 1920x1080, scale: 1, currently displaying: image: /path/x.png
-        current_from_text(&query(CLIENT)?, output)
+        current_from_text(&self.query()?, output)
     }
 
     fn extensions(&self) -> &'static [&'static str] {
